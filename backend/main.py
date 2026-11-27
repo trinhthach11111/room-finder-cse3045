@@ -46,11 +46,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 @app.on_event("startup")
 def startup_db_check():
     try:
-        raw_conn = mysql.connector.connect(
-            user="root",
-            password="",
-            unix_socket="/var/run/mysqld/mysqld.sock"
-        )
+       raw_conn = mysql.connector.connect(host="localhost", user="room_user", password="123456")
         cursor = raw_conn.cursor()
         cursor.execute("CREATE DATABASE IF NOT EXISTS room_finder_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
         raw_conn.close()
