@@ -31,9 +31,9 @@ app.mount("/images", StaticFiles(directory=IMAGE_DIR), name="images")
 class ReviewSchema(BaseModel):
     room_id: int
     student_id: int
-    safety_score: int       # 1-5 sao: An ninh & trật tự
-    quiet_score: int        # 1-5 sao: Độ yên tĩnh
-    environment_score: int  # 1-5 sao: Vệ sinh & Môi trường xung quanh
+    safety_score: int
+    quiet_score: int
+    environment_score: int
     comment: str
 
 def hash_password(password: str) -> str:
@@ -42,11 +42,10 @@ def hash_password(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return hash_password(plain_password) == hashed_password
 
-# --- TỰ ĐỘNG KHỞI TẠO BẢNG CSDL VÀ DỮ LIỆU MẪU ---
+# --- TỰ ĐỘNG KHỞI TẠO CSDL VÀ DỮ LIỆU MẪU ---
 @app.on_event("startup")
 def startup_db_check():
     try:
-        # Kết nối tạo DB bằng Unix Socket trên Linux VPS
         raw_conn = mysql.connector.connect(
             user="root",
             password="",
@@ -59,7 +58,6 @@ def startup_db_check():
         conn = get_db_connection()
         cursor = conn.cursor()
 
-        # 1. Bảng users (Sinh viên, Chủ trọ, Admin)
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -74,7 +72,6 @@ def startup_db_check():
         )
         """)
 
-        # 2. Bảng universities (Trường Đại học / Campus mốc)
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS universities (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -85,7 +82,6 @@ def startup_db_check():
         )
         """)
 
-        # 3. Bảng rooms (Danh sách phòng trọ)
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS rooms (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -104,7 +100,6 @@ def startup_db_check():
         )
         """)
 
-        # 4. Bảng area_reviews (Đánh giá an ninh & môi trường sống)
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS area_reviews (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -119,7 +114,6 @@ def startup_db_check():
         )
         """)
 
-        # Seed dữ liệu trường học
         cursor.execute("SELECT COUNT(*) FROM universities")
         if cursor.fetchone()[0] == 0:
             cursor.execute("""
@@ -128,7 +122,6 @@ def startup_db_check():
             ('Đại học Quốc gia Hà Nội - Cụm Hòa Lạc', 'VNU Hòa Lạc', 21.0035, 105.5301)
             """)
 
-        # Seed dữ liệu phòng trọ & đánh giá mẫu
         cursor.execute("SELECT COUNT(*) FROM rooms")
         if cursor.fetchone()[0] == 0:
             cursor.execute("""
@@ -155,6 +148,81 @@ def startup_db_check():
 @app.get("/health")
 def health_check():
     return {"status": "ok", "app": "VJU Student Room Finder API"}
+
+@app.get("/api/universities")
+def get_universities():
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT * FROM universities")
+        unis = cursor.fetchall()
+        for u in unis:
+            u['latitude'] = float(u['latitude'])
+            u['longitude'] = float(u['longitude'])
+        return unis
+    finally:
+        cursor.close()
+        conn.close()
+
+@app.get("/api/rooms")
+def get_rooms(
+    university_id: Optional[int] = None,
+    min_price: Optional[float] = None,
+    max_price: Optional[float] = None,
+    search: Optional[str] = None
+):
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        sql = """
+            SELECT r.id, r.landlord_id, r.university_id, r.title, r.price, r.address,
+                   r.distance_km, r.area_sqm, r.description, r.image_url, r.is_available, r.created_at,
+                   u.short_name AS uni_name,
+                   COALESCE(AVG(ar.safety_score), 0) AS avg_safety,
+                   COALESCE(AVG(ar.quiet_score), 0) AS avg_quiet,
+                   COALESCE(AVG(ar.environment_score), 0) AS avg_env,
+                   COUNT(ar.id) AS total_reviews
+            FROM rooms r
+            JOIN universities u ON r.university_id = u.id
+            LEFT JOIN area_reviews ar ON r.id = ar.room_id
+            WHERE r.is_available = TRUE
+        """
+        params = []
+        if university_id:
+            sql += " AND r.university_id = %s"
+            params.append(university_id)
+        if min_price:
+            sql += " AND r.price >= %s"
+            params.append(min_price)
+        if max_price:
+            sql += " AND r.price <= %s"
+            params.append(max_price)
+        if search and search.strip():
+            sql += " AND (r.title LIKE %s OR r.address LIKE %s)"
+            params.append(f"%{search.strip()}%")
+            params.append(f"%{search.strip()}%")
+
+        sql += """
+            GROUP BY r.id, r.landlord_id, r.university_id, r.title, r.price, r.address,
+                     r.distance_km, r.area_sqm, r.description, r.image_url, r.is_available, r.created_at, u.short_name
+            ORDER BY r.created_at DESC
+        """
+        cursor.execute(sql, tuple(params))
+        rooms = cursor.fetchall()
+        
+        # Chuyển đổi các kiểu dữ liệu Decimal và Datetime sang định dạng JSON chuẩn
+        for r in rooms:
+            r['price'] = float(r['price']) if r['price'] is not None else 0.0
+            r['distance_km'] = float(r['distance_km']) if r['distance_km'] is not None else 0.0
+            r['avg_safety'] = float(r['avg_safety'])
+            r['avg_quiet'] = float(r['avg_quiet'])
+            r['avg_env'] = float(r['avg_env'])
+            r['created_at'] = str(r['created_at'])
+            
+        return rooms
+    finally:
+        cursor.close()
+        conn.close()
 
 # --- API ĐĂNG KÝ / ĐĂNG NHẬP ---
 @app.post("/api/register")
@@ -214,69 +282,7 @@ def login(username: str = Form(...), password: str = Form(...)):
         cursor.close()
         conn.close()
 
-# --- API DANH SÁCH TRƯỜNG HỌC ---
-@app.get("/api/universities")
-def get_universities():
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute("SELECT * FROM universities")
-        return cursor.fetchall()
-    finally:
-        cursor.close()
-        conn.close()
-
-# --- API LẤY DANH SÁCH PHÒNG TRỌ ---
-@app.get("/api/rooms")
-def get_rooms(
-    university_id: Optional[int] = None,
-    min_price: Optional[float] = None,
-    max_price: Optional[float] = None,
-    search: Optional[str] = None
-):
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
-    try:
-        sql = """
-            SELECT r.id, r.landlord_id, r.university_id, r.title, r.price, r.address,
-                   r.distance_km, r.area_sqm, r.description, r.image_url, r.is_available, r.created_at,
-                   u.short_name AS uni_name,
-                   COALESCE(AVG(ar.safety_score), 0) AS avg_safety,
-                   COALESCE(AVG(ar.quiet_score), 0) AS avg_quiet,
-                   COALESCE(AVG(ar.environment_score), 0) AS avg_env,
-                   COUNT(ar.id) AS total_reviews
-            FROM rooms r
-            JOIN universities u ON r.university_id = u.id
-            LEFT JOIN area_reviews ar ON r.id = ar.room_id
-            WHERE r.is_available = TRUE
-        """
-        params = []
-        if university_id:
-            sql += " AND r.university_id = %s"
-            params.append(university_id)
-        if min_price:
-            sql += " AND r.price >= %s"
-            params.append(min_price)
-        if max_price:
-            sql += " AND r.price <= %s"
-            params.append(max_price)
-        if search and search.strip():
-            sql += " AND (r.title LIKE %s OR r.address LIKE %s)"
-            params.append(f"%{search.strip()}%")
-            params.append(f"%{search.strip()}%")
-
-        sql += """
-            GROUP BY r.id, r.landlord_id, r.university_id, r.title, r.price, r.address,
-                     r.distance_km, r.area_sqm, r.description, r.image_url, r.is_available, r.created_at, u.short_name
-            ORDER BY r.created_at DESC
-        """
-        cursor.execute(sql, tuple(params))
-        return cursor.fetchall()
-    finally:
-        cursor.close()
-        conn.close()
-
-# --- API CHỦ TRỌ ĐĂNG PHÒNG TRỌ MỚI ---
+# --- API CHỦ TRỌ ĐĂNG PHÒNG ---
 @app.post("/api/rooms")
 async def add_room(
     landlord_id: int = Form(...),
@@ -312,7 +318,7 @@ async def add_room(
         cursor.close()
         conn.close()
 
-# --- API SINH VIÊN ĐÁNH GIÁ AN NINH ---
+# --- API ĐÁNH GIÁ AN NINH ---
 @app.post("/api/reviews")
 def add_review(review: ReviewSchema):
     conn = get_db_connection()
