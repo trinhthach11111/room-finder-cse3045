@@ -5,7 +5,6 @@ from fastapi import FastAPI, HTTPException, File, UploadFile, Form
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from passlib.context import CryptContext
 import mysql.connector
 
 from backend.db import get_db_connection
@@ -19,8 +18,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 UPLOAD_DIR = "frontend/uploads"
 IMAGE_DIR = "frontend/images"
@@ -45,12 +42,16 @@ def hash_password(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return hash_password(plain_password) == hashed_password
 
-# --- TỰ ĐỘNG KHỞI TẠO BẢNG CSDL VÀ DỮ LIỆU TRƯỜNG HỌC ---
+# --- TỰ ĐỘNG KHỞI TẠO BẢNG CSDL VÀ DỮ LIỆU MẪU ---
 @app.on_event("startup")
 def startup_db_check():
     try:
-        # 1. Tạo database nếu chưa có
-        raw_conn = mysql.connector.connect(host="localhost", user="root", password="")
+        # Kết nối tạo DB bằng Unix Socket trên Linux VPS
+        raw_conn = mysql.connector.connect(
+            user="root",
+            password="",
+            unix_socket="/var/run/mysqld/mysqld.sock"
+        )
         cursor = raw_conn.cursor()
         cursor.execute("CREATE DATABASE IF NOT EXISTS room_finder_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
         raw_conn.close()
@@ -58,7 +59,7 @@ def startup_db_check():
         conn = get_db_connection()
         cursor = conn.cursor()
 
-        # 2. Bảng users (Khách thuê/Sinh viên, Chủ trọ, Admin)
+        # 1. Bảng users (Sinh viên, Chủ trọ, Admin)
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -73,7 +74,7 @@ def startup_db_check():
         )
         """)
 
-        # 3. Bảng universities (Các trường Đại học / Campus mốc)
+        # 2. Bảng universities (Trường Đại học / Campus mốc)
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS universities (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -84,7 +85,7 @@ def startup_db_check():
         )
         """)
 
-        # 4. Bảng rooms (Danh sách phòng trọ)
+        # 3. Bảng rooms (Danh sách phòng trọ)
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS rooms (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -103,7 +104,7 @@ def startup_db_check():
         )
         """)
 
-        # 5. Bảng area_reviews (Đánh giá an ninh & môi trường sống)
+        # 4. Bảng area_reviews (Đánh giá an ninh & môi trường sống)
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS area_reviews (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -118,13 +119,30 @@ def startup_db_check():
         )
         """)
 
-        # Seed dữ liệu mẫu cho trường Đại học Việt Nhật (VJU) nếu bảng trống
+        # Seed dữ liệu trường học
         cursor.execute("SELECT COUNT(*) FROM universities")
         if cursor.fetchone()[0] == 0:
             cursor.execute("""
             INSERT INTO universities (name, short_name, latitude, longitude) VALUES
             ('Trường Đại học Việt Nhật - Campus Hòa Lạc', 'VJU Hòa Lạc', 21.0064, 105.5332),
             ('Đại học Quốc gia Hà Nội - Cụm Hòa Lạc', 'VNU Hòa Lạc', 21.0035, 105.5301)
+            """)
+
+        # Seed dữ liệu phòng trọ & đánh giá mẫu
+        cursor.execute("SELECT COUNT(*) FROM rooms")
+        if cursor.fetchone()[0] == 0:
+            cursor.execute("""
+            INSERT INTO rooms (landlord_id, university_id, title, price, address, distance_km, area_sqm, description, image_url) VALUES
+            (1, 1, 'Phòng trọ khép kín full nội thất gần VJU', 1800000, 'Thôn Tảo Mạch, Xã Thạch Hòa, Thạch Thất', 0.8, 22, 'Phòng mới xây, có điều hòa, nóng lạnh, wifi tốc độ cao.', '/images/default-room.jpg'),
+            (1, 1, 'Chung cư mini sinh viên Hòa Lạc có thang máy', 2500000, 'Thôn Tân Xã, Huyện Thạch Thất', 1.5, 28, 'An ninh tốt, giờ giấc tự do, có bảo vệ 24/7.', '/images/default-room.jpg'),
+            (2, 1, 'Phòng trọ giá rẻ cho sinh viên VJU/VNU', 1200000, 'Khu Cầu Tháng Chín, Hòa Lạc', 1.2, 18, 'Gần chợ, cổng trường, điện nước giá dân.', '/images/default-room.jpg')
+            """)
+            
+            cursor.execute("""
+            INSERT INTO area_reviews (room_id, student_id, safety_score, quiet_score, environment_score, comment) VALUES
+            (1, 101, 5, 4, 5, 'Khu Tảo Mạch an ninh tốt, đèn đường sáng, gần trạm xe buýt.'),
+            (1, 102, 4, 5, 4, 'Phòng yên tĩnh học bài rất tốt, chủ nhà thân thiện.'),
+            (2, 103, 5, 5, 5, 'Chung cư mini an toàn, có camera giám sát và khóa vân tay.')
             """)
 
         conn.commit()
@@ -208,7 +226,7 @@ def get_universities():
         cursor.close()
         conn.close()
 
-# --- API LẤY DANH SÁCH PHÒNG TRỌ (CÓ LỌC GIÁ VÀ ĐÁNH GIÁ AN NINH) ---
+# --- API LẤY DANH SÁCH PHÒNG TRỌ ---
 @app.get("/api/rooms")
 def get_rooms(
     university_id: Optional[int] = None,
@@ -220,7 +238,9 @@ def get_rooms(
     cursor = conn.cursor(dictionary=True)
     try:
         sql = """
-            SELECT r.*, u.short_name AS uni_name,
+            SELECT r.id, r.landlord_id, r.university_id, r.title, r.price, r.address,
+                   r.distance_km, r.area_sqm, r.description, r.image_url, r.is_available, r.created_at,
+                   u.short_name AS uni_name,
                    COALESCE(AVG(ar.safety_score), 0) AS avg_safety,
                    COALESCE(AVG(ar.quiet_score), 0) AS avg_quiet,
                    COALESCE(AVG(ar.environment_score), 0) AS avg_env,
@@ -245,7 +265,11 @@ def get_rooms(
             params.append(f"%{search.strip()}%")
             params.append(f"%{search.strip()}%")
 
-        sql += " GROUP BY r.id ORDER BY r.created_at DESC"
+        sql += """
+            GROUP BY r.id, r.landlord_id, r.university_id, r.title, r.price, r.address,
+                     r.distance_km, r.area_sqm, r.description, r.image_url, r.is_available, r.created_at, u.short_name
+            ORDER BY r.created_at DESC
+        """
         cursor.execute(sql, tuple(params))
         return cursor.fetchall()
     finally:
@@ -288,7 +312,7 @@ async def add_room(
         cursor.close()
         conn.close()
 
-# --- API SINH VIÊN ĐÁNH GIÁ AN NINH KHU TRỌ ---
+# --- API SINH VIÊN ĐÁNH GIÁ AN NINH ---
 @app.post("/api/reviews")
 def add_review(review: ReviewSchema):
     conn = get_db_connection()
