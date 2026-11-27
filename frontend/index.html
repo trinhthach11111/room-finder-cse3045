@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Tìm Phòng Trọ Sinh Viên - VJU Accommodation</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+  <style>
+    body { background-color: #f4f6f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    .hero-header { background: linear-gradient(135deg, #0d6efd, #0dcaf0); color: white; padding: 30px 0; }
+    .room-card { transition: transform 0.2s; border: none; border-radius: 10px; overflow: hidden; }
+    .room-card:hover { transform: translateY(-5%; shadow: 0 10px 20px rgba(0,0,0,0.1); }
+    .room-img { height: 180px; object-fit: cover; }
+    .rating-badge { font-size: 12px; font-weight: bold; border-radius: 4px; padding: 3px 6px; }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <header class="hero-header text-center">
+    <div class="container">
+      <h1 class="fw-bold">🏠 Tìm Trọ Sinh Viên & Chỉ Số An Ninh Khu Vực</h1>
+      <p class="lead">Lọc trọ gần trường, theo mức giá & đánh giá môi trường sống thực tế từ Sinh viên</p>
+    </div>
+  </header>
+
+  <div class="container my-4">
+    <!-- Thanh Lọc Tìm Kiếm -->
+    <div class="card p-3 shadow-sm mb-4">
+      <div class="row g-3">
+        <div class="col-md-4">
+          <label class="form-label fw-bold">Trường Đại học mốc:</label>
+          <select id="universitySelect" class="form-select" onchange="loadRooms()">
+            <option value="">Tất cả các trường</option>
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label fw-bold">Mức giá tối đa (VNĐ):</label>
+          <select id="priceSelect" class="form-select" onchange="loadRooms()">
+            <option value="">Tất cả khoảng giá</option>
+            <option value="1500000">Dưới 1.5 triệu/tháng</option>
+            <option value="2500000">Dưới 2.5 triệu/tháng</option>
+            <option value="4000000">Dưới 4.0 triệu/tháng</option>
+          </select>
+        </div>
+        <div class="col-md-5">
+          <label class="form-label fw-bold">Tìm theo từ khóa / Địa chỉ:</label>
+          <div class="input-group">
+            <input type="text" id="searchInput" class="form-control" placeholder="Ví dụ: Thôn Tảo Mạch, Hòa Lạc..." />
+            <button class="btn btn-primary" onclick="loadRooms()">Tìm kiếm</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Danh Sách Phòng Trọ -->
+    <div class="row" id="roomGrid">
+      <div class="text-center py-5">
+        <div class="spinner-border text-primary" role="status"></div>
+        <p class="mt-2 text-muted">Đang tải danh sách phòng trọ gần trường...</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function loadUniversities() {
+      try {
+        const res = await fetch('/api/universities');
+        const unis = await res.json();
+        const select = document.getElementById('universitySelect');
+        unis.forEach(u => {
+          select.innerHTML += `<option value="${u.id}">${u.name}</option>`;
+        });
+      } catch (err) { console.error(err); }
+    }
+
+    async function loadRooms() {
+      const uniId = document.getElementById('universitySelect').value;
+      const maxPrice = document.getElementById('priceSelect').value;
+      const search = document.getElementById('searchInput').value;
+
+      let url = '/api/rooms?';
+      if (uniId) url += `university_id=${uniId}&`;
+      if (maxPrice) url += `max_price=${maxPrice}&`;
+      if (search) url += `search=${encodeURIComponent(search)}&`;
+
+      const grid = document.getElementById('roomGrid');
+      try {
+        const res = await fetch(url);
+        const rooms = await res.json();
+        
+        if (!rooms || rooms.length === 0) {
+          grid.innerHTML = '<div class="col-12 text-center py-4"><p class="text-muted">Không tìm thấy phòng trọ phù hợp với tiêu chí của bạn.</p></div>';
+          return;
+        }
+
+        let html = '';
+        rooms.forEach(r => {
+          const safetyStar = Number(r.avg_safety).toFixed(1);
+          const quietStar = Number(r.avg_quiet).toFixed(1);
+          const envStar = Number(r.avg_env).toFixed(1);
+
+          html += `
+            <div class="col-md-4 mb-4">
+              <div class="card room-card shadow-sm h-100">
+                <img src="${r.image_url}" class="card-img-top room-img" alt="${r.title}">
+                <div class="card-body">
+                  <span class="badge bg-primary mb-2">Gần ${r.uni_name} (${r.distance_km} km)</span>
+                  <h5 class="card-title text-truncate">${r.title}</h5>
+                  <p class="card-text text-danger fw-bold fs-5 mb-1">${Number(r.price).toLocaleString()} VNĐ/tháng</p>
+                  <p class="card-text text-muted small mb-2">📍 ${r.address} (${r.area_sqm} m²)</p>
+                  
+                  <div class="border-top pt-2 mt-2">
+                    <small class="fw-bold d-block mb-1">Chỉ số an ninh & Môi trường sống:</small>
+                    <div class="d-flex justify-content-between small">
+                      <span>🛡️ An ninh: <b class="text-success">${safetyStar}/5 ⭐</b></span>
+                      <span>🔇 Yên tĩnh: <b class="text-info">${quietStar}/5 ⭐</b></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="card-footer bg-white border-top-0 d-flex justify-content-between align-items-center">
+                  <small class="text-muted">${r.total_reviews} lượt đánh giá</small>
+                  <button class="btn btn-sm btn-outline-primary" onclick="alert('Xem chi tiết phòng ID #${r.id}')">Xem chi tiết</button>
+                </div>
+              </div>
+            </div>
+          `;
+        });
+        grid.innerHTML = html;
+      } catch (err) {
+        grid.innerHTML = '<div class="col-12 text-center text-danger py-4"><p>Lỗi kết nối máy chủ!</p></div>';
+      }
+    }
+
+    loadUniversities();
+    loadRooms();
+  </script>
+</body>
+</html>

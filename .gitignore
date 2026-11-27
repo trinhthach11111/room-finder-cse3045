@@ -1,0 +1,7 @@
+frontend/uploads/*
+!frontend/uploads/.gitkeep
+frontend/images/room_*
+venv/
+__pycache__/
+*.pyc
+.DS_Store
